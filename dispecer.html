@@ -101,7 +101,7 @@ body{margin:0;font-family:system-ui,Roboto,Arial,sans-serif;background:#f2f2f5;c
 <script>
 var SERVER_URL = 'https://script.google.com/macros/s/AKfycbwWNLktAcTya9DyfQSsj6TCcKOydvluAazASeDadCMALwdaDUPXW2Wjalo46MM60HI/exec';
 var API_KEY = 'bc2026x7k9m2';
-var VERSIUNE = '1.5.1';
+var VERSIUNE = '1.5.2';
 var DEPOZIT = { lat: 44.345471, lon: 26.086406 };   // Arteca Jilava, Sos. Giurgiului 33A
 var CULORI = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#0891b2', '#be185d', '#4d7c0f', '#7c3aed'];
 var STATUS = {
@@ -212,11 +212,16 @@ function analizeaza(a, data, st, acum) {
   var pts = a.puncte.map(function (p) { return { lat: p[0], lon: p[1], t: data + ' ' + p[2], s: sec(data + ' ' + p[2]) }; });
   var ev = a.evenimente;
   var start = null, final = null, kmStart = null, kmStop = null;
+  // ziua incepe la PRIMA pornire de tura; daca agentul reporneste tura (ex. deschide aplicatia seara), nu se pierde ce a facut inainte
+  var repornit = false;
   ev.forEach(function (e) {
-    if (e.tip === 'START_TURA') { start = e; final = null; kmStop = null; var m = e.nota.match(/km plecare:\s*(\d+)/); kmStart = m ? Number(m[1]) : null; }
-    if (e.tip === 'SFARSIT_TURA') { final = e; var m2 = e.nota.match(/km sosire:\s*(\d+)/); kmStop = m2 ? Number(m2[1]) : null; }
+    if (e.tip === 'START_TURA') {
+      if (!start) { start = e; var m = e.nota.match(/km plecare:\s*(\d+)/); kmStart = m ? Number(m[1]) : null; }
+      else if (final) repornit = true;
+    }
+    if (e.tip === 'SFARSIT_TURA') { final = e; repornit = false; var m2 = e.nota.match(/km sosire:\s*(\d+)/); kmStop = m2 ? Number(m2[1]) : null; }
   });
-  var t0 = start ? sec(start.ora) - 60 : -Infinity, t1 = final ? sec(final.ora) + 60 : Infinity;
+  var t0 = start ? sec(start.ora) - 60 : -Infinity, t1 = (final && !repornit) ? sec(final.ora) + 60 : Infinity;
   var p = pts.filter(function (q) { return q.s >= t0 && q.s <= t1; });
 
   // opriri: puncte grupate pe o raza de 80 m, cel putin X minute
