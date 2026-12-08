@@ -101,7 +101,7 @@ body{margin:0;font-family:system-ui,Roboto,Arial,sans-serif;background:#f2f2f5;c
 <script>
 var SERVER_URL = 'https://script.google.com/macros/s/AKfycbwWNLktAcTya9DyfQSsj6TCcKOydvluAazASeDadCMALwdaDUPXW2Wjalo46MM60HI/exec';
 var API_KEY = 'bc2026x7k9m2';
-var VERSIUNE = '1.6';
+var VERSIUNE = '1.6.1';
 var DEPOZIT = { lat: 44.345471, lon: 26.086406 };   // Arteca Jilava, Sos. Giurgiului 33A
 var CULORI = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#0891b2', '#be185d', '#4d7c0f', '#7c3aed'];
 var STATUS = {
@@ -226,10 +226,11 @@ function analizeaza(a, data, st, acum) {
   var p = pts.filter(function (q) { return q.s >= t0 && q.s <= t1; });
 
   // goluri GPS: telefonul a trimis aceeasi pozitie (GPS inghetat) sau nimic, apoi agentul "sare" departe
-  var goluri = [];
+  var goluri = [], sfarsituri = ev.filter(function (e) { return e.tip === 'SFARSIT_TURA'; }).map(function (e) { return sec(e.ora); });
   for (var g1 = 1; g1 < p.length; g1++) {
     var A0 = p[g1 - 1], B0 = p[g1], dd0 = dist(A0, B0), dt0 = B0.s - A0.s;
     if (dd0 < 2000) continue;
+    if (sfarsituri.some(function (x) { return x >= A0.s - 60 && x <= B0.s + 60; })) continue;   // intre doua ture nu e gol
     if (!(dt0 > 900 || dd0 / Math.max(dt0, 1) > 45)) continue;
     var k0 = g1 - 1;
     while (k0 > 0 && p[k0 - 1].lat === A0.lat && p[k0 - 1].lon === A0.lon) k0--;
@@ -243,6 +244,7 @@ function analizeaza(a, data, st, acum) {
   // opriri: puncte grupate pe o raza de 80 m, cel putin X minute
   var minOpr = (st.oprire_min || 3) * 60, opriri = [], i = 0;
   while (i < p.length) {
+    if (inGol(i)) { i++; continue; }   // pozitiile inghetate nu fac opriri
     var j = i;
     while (j + 1 < p.length && dist(p[i], p[j + 1]) < 80 && !inGol(j + 1)) j++;
     var plec = p[j].s;
