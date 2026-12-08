@@ -101,7 +101,7 @@ body{margin:0;font-family:system-ui,Roboto,Arial,sans-serif;background:#f2f2f5;c
 <script>
 var SERVER_URL = 'https://script.google.com/macros/s/AKfycbwWNLktAcTya9DyfQSsj6TCcKOydvluAazASeDadCMALwdaDUPXW2Wjalo46MM60HI/exec';
 var API_KEY = 'bc2026x7k9m2';
-var VERSIUNE = '1.5.2';
+var VERSIUNE = '1.6';
 var DEPOZIT = { lat: 44.345471, lon: 26.086406 };   // Arteca Jilava, Sos. Giurgiului 33A
 var CULORI = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#0891b2', '#be185d', '#4d7c0f', '#7c3aed'];
 var STATUS = {
@@ -181,6 +181,7 @@ function deseneazaLocuri() {
       .bindPopup('<b>' + esc(l.nota) + '</b><br>notat pe ' + esc(ziRo(l.data))).addTo(stratLocuri);
   });
 }
+function durata(sec0) { var m = Math.round(sec0 / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
 function locInvatat(c) {
   var best = null, bd = RAZA_OPRIRE;
   LOCURI.forEach(function (l) { var d = dist(c, l); if (d <= bd) { bd = d; best = l; } });
@@ -224,11 +225,26 @@ function analizeaza(a, data, st, acum) {
   var t0 = start ? sec(start.ora) - 60 : -Infinity, t1 = (final && !repornit) ? sec(final.ora) + 60 : Infinity;
   var p = pts.filter(function (q) { return q.s >= t0 && q.s <= t1; });
 
+  // goluri GPS: telefonul a trimis aceeasi pozitie (GPS inghetat) sau nimic, apoi agentul "sare" departe
+  var goluri = [];
+  for (var g1 = 1; g1 < p.length; g1++) {
+    var A0 = p[g1 - 1], B0 = p[g1], dd0 = dist(A0, B0), dt0 = B0.s - A0.s;
+    if (dd0 < 2000) continue;
+    if (!(dt0 > 900 || dd0 / Math.max(dt0, 1) > 45)) continue;
+    var k0 = g1 - 1;
+    while (k0 > 0 && p[k0 - 1].lat === A0.lat && p[k0 - 1].lon === A0.lon) k0--;
+    var inghetat = (g1 - 1 - k0) >= 2;
+    var gs0 = inghetat ? p[k0].s : A0.s;
+    if (B0.s - gs0 < 600) continue;   // sub 10 minute nu e gol
+    goluri.push({ s0: gs0, s1: B0.s, t0: p[k0].t, t1: B0.t, km: dd0 / 1000, inghetat: inghetat, A: A0, B: B0, i0: k0, i1: g1 });
+  }
+  function inGol(q) { return goluri.some(function (g) { return q > g.i0 && q < g.i1; }); }
+
   // opriri: puncte grupate pe o raza de 80 m, cel putin X minute
   var minOpr = (st.oprire_min || 3) * 60, opriri = [], i = 0;
   while (i < p.length) {
     var j = i;
-    while (j + 1 < p.length && dist(p[i], p[j + 1]) < 80) j++;
+    while (j + 1 < p.length && dist(p[i], p[j + 1]) < 80 && !inGol(j + 1)) j++;
     var plec = p[j].s;
     if (j + 1 < p.length) plec = Math.min(p[j + 1].s, p[j].s + 300);
     var dur = plec - p[i].s;
@@ -262,6 +278,7 @@ function analizeaza(a, data, st, acum) {
     var d = dist(traseu[r - 1], traseu[r]);
     var g = (traseu[r].s0 || traseu[r].s) - (traseu[r - 1].s1 || traseu[r - 1].s);
     if (g > 0 && d / g > 45) continue;          // salt imposibil (peste 160 km/h)
+    if (d > 2000 && goluri.some(function (gg) { return Math.abs((traseu[r].s0 || traseu[r].s) - gg.s1) < 2; })) continue;   // saltul de dupa un gol GPS
     km += d;
   }
   km = km / 1000;
@@ -321,7 +338,7 @@ function analizeaza(a, data, st, acum) {
 
   var ultimaPoz = pts.length ? pts[pts.length - 1] : null;
   return { start: start, final: final, kmStart: kmStart, kmStop: kmStop, km: km, opriri: opriri, vizite: vizite, unice: unice,
-           puncte: puncte, pts: pts, ultima: ultimaPoz, minUltima: ultimaPoz ? Math.round((sec(acum) - ultimaPoz.s) / 60) : null };
+           puncte: puncte, goluri: goluri, pts: pts, ultima: ultimaPoz, minUltima: ultimaPoz ? Math.round((sec(acum) - ultimaPoz.s) / 60) : null };
 }
 
 var RAZA_OPRIRE = 75;    // o oprire e pusa pe seama unui magazin doar la cel mult 75 m de el (nimeni nu cara marfa mai departe)
@@ -472,6 +489,10 @@ function cardAgent(a, r, c, d) {
   var linie = r.pts.map(function (q) { return [q.lat, q.lon]; });
   if (linie.length > 1) L.polyline(linie, { color: c, weight: 4, opacity: .75 }).addTo(strat);
   linie.forEach(function (q) { lim.push(q); });
+  (r.goluri || []).forEach(function (g) {
+    L.polyline([[g.A.lat, g.A.lon], [g.B.lat, g.B.lon]], { color: '#dc2626', weight: 4, opacity: .9, dashArray: '8,8' }).addTo(strat)
+      .bindPopup('<b>GPS lipsa ' + hm(g.t0) + '–' + hm(g.t1) + '</b> (' + durata(g.s1 - g.s0) + ')<br>' + (g.inghetat ? 'telefonul a trimis aceeasi pozitie (GPS inghetat)' : 'telefonul nu a trimis nimic') + '<br>a reaparut la ' + Math.round(g.km) + ' km in linie dreapta');
+  });
   // opriri fara vizita marcata
   r.opriri.forEach(function (op) {
     if (op.vizite.length) return;
@@ -515,9 +536,15 @@ function cardAgent(a, r, c, d) {
     var vechi = !r.final && r.minUltima != null && r.minUltima > 30 && d.data === azi();
     h += '<div class="r">Ultimul semnal: <b class="' + (vechi ? 'vechi' : 'ok') + '">' + hm(r.ultima.t) + (d.data === azi() && r.minUltima != null ? ' (acum ' + r.minUltima + ' min)' : '') + '</b></div>';
   }
+  // goluri GPS
+  (r.goluri || []).forEach(function (g) {
+    h += '<div class="km rosu">GPS lipsa <b>' + hm(g.t0) + '–' + hm(g.t1) + '</b> (' + durata(g.s1 - g.s0) + ') &middot; ' + (g.inghetat ? 'pozitie inghetata' : 'fara semnal') + ', a reaparut la ' + Math.round(g.km) + ' km<br>Verifica setarile telefonului: Locatie „Permite tot timpul”, Baterie „Fara restrictii”</div>';
+  });
   // km
   var kmG = Math.round(r.km * 10) / 10;
-  if (r.final && r.kmStart != null && r.kmStop != null) {
+  if (r.goluri && r.goluri.length && r.final && r.kmStart != null && r.kmStop != null) {
+    h += '<div class="km">Km bord: <b>' + (r.kmStop - r.kmStart) + '</b> &middot; Km GPS: <b>' + String(kmG).replace('.', ',') + '</b> (incomplet, lipseste golul GPS) &middot; nu se pot compara</div>';
+  } else if (r.final && r.kmStart != null && r.kmStop != null) {
     var kmB = r.kmStop - r.kmStart, dif = kmB - kmG, pct = kmG > 0 ? Math.abs(dif) / kmG * 100 : 0;
     var rosu = Math.abs(dif) > (st.prag_km || 10) && pct > (st.prag_procent || 15);
     h += '<div class="km ' + (rosu ? 'rosu' : 'verde') + '">Km bord: <b>' + kmB + '</b> &middot; Km GPS: <b>' + String(kmG).replace('.', ',') + '</b> &middot; diferenta ' + (dif > 0 ? '+' : '') + String(Math.round(dif * 10) / 10).replace('.', ',') + ' km (' + Math.round(pct) + '%)' +
@@ -560,6 +587,7 @@ function cardAgent(a, r, c, d) {
       (v.st.rest ? ' <i>' + esc(v.st.rest) + '</i>' : '') + '<br>' + (v.dm != null && v.dm > 300 ? '<span class="bad">marcat fara oprire, la ' + textDist(v.dm) + ' de magazin</span>' : '<span class="x">marcat fara oprire lunga' + (v.dm != null ? ', la ' + textDist(v.dm) + ' de magazin' : '') + '</span>') + '</span>' });
   });
   r.puncte.forEach(function (e) { rand.push({ s: sec(e.ora), html: '<span class="o">' + hm(e.ora) + '</span><span class="d"><b style="color:#7c3aed">Punct nou</b> ' + esc(e.nota) + '</span>' }); });
+  (r.goluri || []).forEach(function (g) { rand.push({ s: g.s0, html: '<span class="o">' + hm(g.t0) + '–' + hm(g.t1) + '</span><span class="d"><b style="color:#dc2626">GPS lipsa</b> ' + (g.inghetat ? 'pozitie inghetata' : 'fara semnal') + ' <span class="x">(' + durata(g.s1 - g.s0) + ', reaparut la ' + Math.round(g.km) + ' km)</span></span>' }); });
   if (r.final) rand.push({ s: sec(r.final.ora), html: '<span class="o">' + hm(r.final.ora) + '</span><span class="d"><b>Incheie tura</b> &middot; ' + esc(r.final.nota) + '</span>' });
   rand.sort(function (x, y) { return x.s - y.s; });
   if (rand.length) h += '<ul class="jurnal">' + rand.map(function (x) { return '<li>' + x.html + '</li>'; }).join('') + '</ul>';
