@@ -248,7 +248,7 @@ function inTura() { return APP ? APP.esteInTura() : !!tura(); }
 
 // ---------------- Pornire ----------------
 function init() {
-  if (APP && APP.versiuneAplicatie) $('stVer').textContent = 'app ' + APP.versiuneAplicatie() + ' / pagina 1.7';
+  if (APP && APP.versiuneAplicatie) $('stVer').textContent = 'app ' + APP.versiuneAplicatie() + ' / pagina 1.8';
   if (!agent()) { comuta('ecranNume'); $('numeAgent').value = ''; }
   else afiseaza();
   incarcaZona();
@@ -268,12 +268,12 @@ function incarcaZona() {
   fetch('zone.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (d) {
     zona = d.zone[ZONA];
     if (!zona) { banner('rau', 'Zona ' + ZONA + ' nu exista in zone.json'); return; }
-    // magazinele altor trasee: doar ca reper pe harta (gri), nu se marcheaza
+    // magazinele altor trasee: gri pe harta, se gasesc la cautare si se pot marca (cand un agent preia magazinele altuia)
     var vazut = {}; zona.active.concat(zona.standby).forEach(function (s) { vazut[s.cod] = 1; });
     zona.altele = [];
     Object.keys(d.zone).forEach(function (k) {
       var z = d.zone[k]; if (k === ZONA || z.titlu === zona.titlu) return;
-      z.active.forEach(function (s) { if (s.lat && !vazut[s.cod]) { vazut[s.cod] = 1; zona.altele.push({ cod: s.cod, nume: s.nume, lat: s.lat, lon: s.lon, traseu: z.titlu }); } });
+      z.active.forEach(function (s) { if (!vazut[s.cod]) { vazut[s.cod] = 1; zona.altele.push({ cod: s.cod, nume: s.nume, lat: s.lat, lon: s.lon, med: s.med, prod: s.prod || [], traseu: z.titlu }); } });
     });
     zona.profi = profiInZona(citeste('to_profi', []));
     afiseaza();
@@ -303,7 +303,8 @@ function toateMag() {
   if (!zona) return [];
   return zona.active.map(function (s) { return { s: s, oprit: false }; })
     .concat((zona.profi || []).map(function (s) { return { s: s, oprit: false }; }))
-    .concat(zona.standby.map(function (s) { return { s: s, oprit: true }; }));
+    .concat(zona.standby.map(function (s) { return { s: s, oprit: true }; }))
+    .concat((zona.altele || []).map(function (s) { return { s: s, oprit: false, alt: true }; }));
 }
 window.laRevenire = function () { afiseaza(); trimiteCoada(); };
 window.dupaPermisiuni = function () { afiseaza(); };
@@ -393,10 +394,11 @@ function deseneazaLista() {
     var s = o.s, v = viz[s.cod];
     if (v) facute++;
     if (f && (s.nume + ' ' + s.cod).toLowerCase().indexOf(f) < 0) return;
+    if (o.alt && !f && !v && !(o.d != null && o.d <= 500)) return;   // magazinele altor trasee: doar la cautare, in apropiere sau daca au fost marcate
     html += '<div class="mag' + (v ? ' facut' : '') + (o.oprit ? ' oprit' : '') + '" onclick="deschideStatusCod(\'' + esc(s.cod) + '\')">' +
       (s.profi ? '<span class="cap profi" title="magazin Profi">P</span>' : '<span class="cap" title="capacitate medie">' + (s.med != null ? esc(s.med) : '-') + '</span>') +
       '<div class="info"><div class="nume">' + esc(s.nume) + '</div><div class="det">cod ' + esc(s.cod) + (s.profi ? ' · Profi' : '') +
-      (o.oprit ? ' · nu se livreaza' : '') + (s.lat ? '' : ' · fara GPS') + '</div></div>' +
+      (o.oprit ? ' · nu se livreaza' : '') + (o.alt ? ' · de pe ' + esc(s.traseu) : '') + (s.lat ? '' : ' · fara GPS') + '</div></div>' +
       (v ? '<span class="stare st-' + v.st + '">' + ETICHETE[v.st] + ' ' + ora(v.t) + '</span>' : '<span class="dist">' + textDist(o.d) + '</span>') +
       (s.lat ? '<button class="waze" onclick="event.stopPropagation(); waze(\'' + esc(s.cod) + '\')">Waze</button>' : '') + '</div>';
   });
@@ -472,9 +474,10 @@ function deseneazaPinii(viz) {
   if (!altDesenate) {
     altDesenate = true;
     (zona.altele || []).forEach(function (s) {
+      if (!s.lat) return;
       var ic = L.divIcon({ className: '', html: '<div class="pinW"><div class="pinM alt"></div><b>' + esc(s.cod) + '</b></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
-      L.marker([s.lat, s.lon], { icon: ic, title: s.nume, zIndexOffset: -1000 }).addTo(stratAlte)
-        .bindPopup('<b>' + esc(s.cod + ' ' + s.nume) + '</b><br>Magazinul nostru de pe ' + esc(s.traseu));
+      L.marker([s.lat, s.lon], { icon: ic, title: s.nume + ' (' + s.traseu + ')', zIndexOffset: -1000 }).addTo(stratAlte)
+        .on('click', function () { deschideStatus(s); });
     });
   }
   if (!incadrat) {
@@ -581,7 +584,7 @@ function deschideStatus(s) {
   magStatus = s;
   var p = pozitieCurenta(), v = vizite()[s.cod];
   $('stTitlu').textContent = s.nume;
-  $('stText').textContent = 'cod ' + s.cod + (p && s.lat ? ' · esti la ' + textDist(distM(p.lat, p.lon, s.lat, s.lon)) : '') +
+  $('stText').textContent = 'cod ' + s.cod + (s.traseu ? ' · de pe ' + s.traseu : '') + (p && s.lat ? ' · esti la ' + textDist(distM(p.lat, p.lon, s.lat, s.lon)) : '') +
     (v ? ' · marcat deja: ' + ETICHETE[v.st] + ' la ' + ora(v.t) : '');
   $('stNavigare').classList.toggle('ascuns', !s.lat);
   var prod = s.prod || [];
