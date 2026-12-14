@@ -678,7 +678,7 @@ var seIncarca = false, tIncarcare = 0, ceas = null, ziManual = false;
 var FILTRU = citeste('disp_filtru', '');
 function arataProgres() {
   var sec0 = Math.round((Date.now() - tIncarcare) / 1000);
-  $('stare').textContent = 'Se incarca ziua ' + ($('zi').value || azi()) + '... ' + sec0 + ' s (serverul raspunde in aproximativ un minut)';
+  $('stare').textContent = 'Se incarca ziua ' + ($('zi').value || azi()) + '... ' + sec0 + ' s (de obicei sub 10 s)';
 }
 function gataIncarcare() { seIncarca = false; clearInterval(ceas); }
 function incarca(manual) {
