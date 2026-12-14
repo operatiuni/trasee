@@ -12,6 +12,7 @@
 body{margin:0;font-family:system-ui,Roboto,Arial,sans-serif;background:#f2f2f5;color:#1a1a2e}
 #antet{background:#1a1a2e;color:#fff;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 #antet h1{font-size:18px;margin:0}#antet .sub{font-size:12px;color:#b8b8cc}
+#antet select{font-size:14px;padding:6px 8px;border-radius:8px;border:0;max-width:150px}
 #antet input,#antet button{font-size:14px;padding:6px 10px;border-radius:8px;border:0}
 #antet button{background:#3b82f6;color:#fff;font-weight:600;cursor:pointer}
 #harta{height:55vh;min-height:300px}
@@ -80,7 +81,7 @@ body{margin:0;font-family:system-ui,Roboto,Arial,sans-serif;background:#f2f2f5;c
 
 <div id="antet">
   <div><h1>Unde sunt agentii</h1><div class="sub" id="stare">Se incarca...</div></div>
-  <div><input type="date" id="zi"> <button onclick="incarca(true)">Reimprospateaza</button></div>
+  <div><select id="filtru" title="Arata un singur traseu"><option value="">Toti agentii</option></select> <input type="date" id="zi"> <button onclick="incarca(true)">Reimprospateaza</button></div>
 </div>
 <div id="harta"></div>
 <div id="lista"></div>
@@ -101,7 +102,7 @@ body{margin:0;font-family:system-ui,Roboto,Arial,sans-serif;background:#f2f2f5;c
 <script>
 var SERVER_URL = 'https://script.google.com/macros/s/AKfycbwWNLktAcTya9DyfQSsj6TCcKOydvluAazASeDadCMALwdaDUPXW2Wjalo46MM60HI/exec';
 var API_KEY = 'bc2026x7k9m2';
-var VERSIUNE = '1.6.1';
+var VERSIUNE = '1.7';
 var DEPOZIT = { lat: 44.345471, lon: 26.086406 };   // Arteca Jilava, Sos. Giurgiului 33A
 var CULORI = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#0891b2', '#be185d', '#4d7c0f', '#7c3aed'];
 var STATUS = {
@@ -336,7 +337,15 @@ function analizeaza(a, data, st, acum) {
   unice.sort(function (x, y) { return x.s - y.s; }).forEach(function (v, k) { v.nr = k + 1; });
   vizite.forEach(function (v) { v.nr = ultimul[v.e.cod].nr; });
   var nf = 0;
-  opriri.forEach(function (op) { if (!op.vizite.length && !(op.mag && op.mag.cod === '999')) { op.nr = ++nf; op.invatat = locInvatat(op); } });
+  // opririle fara vizita se numeroteaza dupa vizita de dinaintea lor: O4.1, O4.2 = intre vizita 4 si vizita 5 (O0.1 = inainte de prima vizita)
+  var subnr = {};
+  opriri.forEach(function (op) {
+    if (op.vizite.length || (op.mag && op.mag.cod === '999')) return;
+    var k = 0;
+    unice.forEach(function (v) { var sv = v.opr ? Math.min(v.s, v.opr.s0) : v.s; if (sv <= op.s0 && v.nr > k) k = v.nr; });
+    subnr[k] = (subnr[k] || 0) + 1; nf++;
+    op.nr = k + '.' + subnr[k]; op.invatat = locInvatat(op);
+  });
 
   var ultimaPoz = pts.length ? pts[pts.length - 1] : null;
   return { start: start, final: final, kmStart: kmStart, kmStop: kmStop, km: km, opriri: opriri, vizite: vizite, unice: unice,
@@ -499,7 +508,7 @@ function cardAgent(a, r, c, d) {
   r.opriri.forEach(function (op) {
     if (op.vizite.length) return;
     var nume = op.mag ? ('la ' + op.mag.dm + ' m de ' + op.mag.cod + ' ' + op.mag.nume) : 'in afara magazinelor';
-    var ic = L.divIcon({ className: '', html: '<div class="opr" style="background:' + (op.mag ? '#f59e0b' : '#9ca3af') + '">O' + op.nr + '</div>', iconSize: [26, 18], iconAnchor: [13, 9] });
+    var ic = L.divIcon({ className: '', html: '<div class="opr" style="background:' + (op.mag ? '#f59e0b' : '#9ca3af') + '">O' + op.nr + '</div>', iconSize: [38, 18], iconAnchor: [19, 9] });
     L.marker([op.lat, op.lon], { icon: ic }).bindPopup('<b>Oprirea O' + op.nr + (op.scurta ? ' (scurta)' : '') + ' &middot; ' + hm(op.sosire) + ' (' + op.min + ' min)</b><br>' + esc(nume) + '<br><i>nicio vizita marcata</i>' + (notaOpr(a.agent, op) ? '<br><b style="color:#7c3aed">Nota:</b> ' + esc(notaOpr(a.agent, op)) : (op.invatat ? '<br><span style="color:#666">probabil: ' + esc(op.invatat) + '</span>' : '')) + '<br><a href="#" onclick="editeazaNota(' + idx + ',\'' + cheieOpr(op) + '\');return false">' + (notaOpr(a.agent, op) ? 'Modifica nota' : 'Adauga nota') + '</a>').addTo(strat);
   });
   // vizitele (in ordinea marcarii, la magazin)
@@ -643,42 +652,59 @@ function deseneaza(d) {
   var lim = [[DEPOZIT.lat, DEPOZIT.lon]], html = '';
   L.marker([DEPOZIT.lat, DEPOZIT.lon], { title: 'Depozit Jilava' }).bindPopup('<b>Depozit Arteca Jilava</b><br>Sos. Giurgiului 33A').addTo(strat);
   var nrc = 0, analize = [], zoneAzi = [];
+  // filtrul "un singur traseu": lista se face din agentii zilei, culorile raman aceleasi ca la "Toti"
+  var nume = (d.agenti || []).map(function (a) { return a.agent; }).concat((d.rute || []).map(function (rt) { return rt.route; }));
+  if (FILTRU && nume.indexOf(FILTRU) < 0) FILTRU = '';
+  $('filtru').innerHTML = '<option value="">Toti agentii</option>' + nume.map(function (n) { return '<option' + (n === FILTRU ? ' selected' : '') + ' value="' + esc(n) + '">Doar ' + esc(n) + '</option>'; }).join('');
   (d.agenti || []).forEach(function (a) {
-    var r = analizeaza(a, d.data, d.setari || {}, d.acum); analize.push([a, r]);
+    var c = CULORI[nrc++ % CULORI.length];
+    if (FILTRU && a.agent !== FILTRU) return;
+    var r = analizeaza(a, d.data, d.setari || {}, d.acum); analize.push([a, r, c]);
     var z = zonaAgentului(r); if (z && zoneAzi.indexOf(z) < 0) zoneAzi.push(z);
   });
   deseneazaMagazine(zoneAzi);
   analize.forEach(function (ar) {
-    var x = cardAgent(ar[0], ar[1], CULORI[nrc++ % CULORI.length], d); html += x.html; lim = lim.concat(x.lim);
+    var x = cardAgent(ar[0], ar[1], ar[2], d); html += x.html; lim = lim.concat(x.lim);
   });
-  (d.rute || []).forEach(function (rt) { var x = cardRuta(rt, CULORI[nrc++ % CULORI.length], d); html += x.html; lim = lim.concat(x.lim); });
+  (d.rute || []).forEach(function (rt) { var c = CULORI[nrc++ % CULORI.length]; if (FILTRU && rt.route !== FILTRU) return; var x = cardRuta(rt, c, d); html += x.html; lim = lim.concat(x.lim); });
   // aplicatia veche (Big Chef Trasee): ascunsa deocamdata, la cererea lui Adrian (25.11.2026)
   if (!html) html = '<div class="gol">Nicio activitate pe ' + esc(d.data) + '</div>';
   $('lista').innerHTML = html;
   if (primaData && lim.length > 1) { harta.fitBounds(lim, { padding: [30, 30] }); primaData = false; }
-  $('stare').textContent = 'Ziua ' + d.data + ' · actualizat ' + hm(d.acum) + ' · se reimprospateaza la 60 s · v' + VERSIUNE;
+  $('stare').textContent = 'Ziua ' + d.data + (FILTRU ? ' · doar ' + FILTRU : '') + ' · actualizat ' + hm(d.acum) + ' · se reimprospateaza la 60 s · v' + VERSIUNE;
 }
 
-var seIncarca = false;
+var seIncarca = false, tIncarcare = 0, ceas = null, ziManual = false;
+var FILTRU = citeste('disp_filtru', '');
+function arataProgres() {
+  var sec0 = Math.round((Date.now() - tIncarcare) / 1000);
+  $('stare').textContent = 'Se incarca ziua ' + ($('zi').value || azi()) + '... ' + sec0 + ' s (serverul raspunde in aproximativ un minut)';
+}
+function gataIncarcare() { seIncarca = false; clearInterval(ceas); }
 function incarca(manual) {
   if (!COD) { arataPoarta(); return; }
-  if (seIncarca) return;
-  seIncarca = true;
-  $('stare').textContent = 'Se incarca...';
+  // pagina lasata deschisa peste noapte: trece singura la ziua noua, daca data nu a fost aleasa de mana
+  if (!ziManual && $('zi').value !== azi()) { $('zi').value = azi(); primaData = true; }
+  if (seIncarca) { if (manual) toast('Se incarca deja, mai asteapta putin'); return; }
+  seIncarca = true; tIncarcare = Date.now();
+  arataProgres(); clearInterval(ceas); ceas = setInterval(arataProgres, 1000);
   var zi = $('zi').value || azi();
   var u = SERVER_URL + '?action=dispecer&key=' + API_KEY + '&cod=' + encodeURIComponent(COD) + '&data=' + zi + '&t=' + Date.now();
-  (ZONE ? Promise.resolve() : incarcaZone()).then(function () { return fetch(u); }).then(function (r) { return r.json(); }).then(function (d) {
-    seIncarca = false;
+  var ctrl = window.AbortController ? new AbortController() : null;
+  var limita = setTimeout(function () { if (ctrl) ctrl.abort(); }, 150000);
+  (ZONE ? Promise.resolve() : incarcaZone()).then(function () { return fetch(u, ctrl ? { signal: ctrl.signal } : {}); }).then(function (r) { return r.json(); }).then(function (d) {
+    clearTimeout(limita); gataIncarcare();
     if (!d.ok) {
       if (d.error === 'cod gresit') { COD = ''; scrie('disp_cod', null); arataPoarta('Cod gresit sau schimbat. Scrie codul nou.'); return; }
       $('stare').textContent = 'Eroare: ' + d.error; return;
     }
     deseneaza(d);
-  }).catch(function (e) { seIncarca = false; $('stare').textContent = 'Nu ma pot conecta la server (' + e.message + '). Reincerc la 60 s.'; });
+  }).catch(function (e) { clearTimeout(limita); gataIncarcare(); $('stare').textContent = 'Nu ma pot conecta la server (' + e.message + '). Reincerc la 60 s.'; });
 }
 
 $('zi').value = azi();
-$('zi').onchange = function () { primaData = true; incarca(true); };
+$('zi').onchange = function () { ziManual = $('zi').value !== azi(); primaData = true; incarca(true); };
+$('filtru').onchange = function () { FILTRU = $('filtru').value; scrie('disp_filtru', FILTRU || null); primaData = true; if (ULTIM) deseneaza(ULTIM); };
 incarca(true);
 setInterval(function () { if (!document.hidden) incarca(false); }, 60000);
 </script>
